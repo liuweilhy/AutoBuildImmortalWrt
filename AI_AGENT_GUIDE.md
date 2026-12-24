@@ -2,9 +2,13 @@
 
 ## 📋 项目概述
 
-本仓库 fork 自 [wukongdaily/ImmortalWrt-ImageBuilder](https://github.com/wukongdaily/ImmortalWrt-ImageBuilder)，使用 GitHub Actions 基于 ImmortalWrt ImageBuilder 构建 x86-64 路由器固件。
+本仓库 fork 自 [wukongdaily/ImmortalWrt-ImageBuilder](https://github.com/wukongdaily/ImmortalWrt-ImageBuilder)，使用 GitHub Actions 基于 ImmortalWrt ImageBuilder 构建 **x86-64** 路由器固件，支持 **24.10.x（IPK / opkg）** 和 **25.12.x（APK / apk）** 两条自定义构建线。
 
-**主要差异：** 在原作基础上，针对 x86-64-24.10 版本定制了更多默认集成插件和 WebUI 菜单项位置调整；第三方插件统一使用原作者（wukongdaily/store）源，不引入自建插件仓库。
+**主要自定义点：**
+- 独立的手动触发工作流（`lhy-*`），保留 iStore、Docker、自定义管理 IP、PPPoE、发布标签等 UI 参数。
+- 默认集成常用中文 LuCI 插件与工具；第三方插件只使用原作者第三方源（IPK 用 `wukongdaily/store`，APK 用 `wukongdaily/apk`），不引入自建插件仓库。
+- 通过 `rc.local` 调整个别插件 WebUI 菜单位置，通过 `99-custom.sh` 完成首次开机网络/防火墙配置。
+- 25.12 默认启用第三方插件清单中的 AdGuardHome 和 appfilter（均来自官方 25.12 APK 源）。
 
 ---
 
@@ -12,233 +16,260 @@
 
 ```
 ├── .github/workflows/
-│   ├── lhy-build-x86-64-24.10.x.yml   ← 自定义工作流（启动构建的主入口）
-│   ├── build-x86-64-24.10.x.yml       ← 原作工作流（保留但不用）
-│   └── build-*.yml                     ← 原作的其他架构工作流
+│   ├── lhy-build-x86-64-24.10.x.yml   ← ⭐ 自定义工作流（24.10.x，IPK）
+│   ├── lhy-build-x86-64-25.12.x.yml   ← ⭐ 自定义工作流（25.12.x，APK）
+│   ├── build-x86-64-24.10.x.yml       ← 原作工作流（保留）
+│   ├── build-x86-64-25.12.x.yml       ← 原作工作流（引用 x86-64/build25.sh 与 imm25.config）
+│   └── build-*.yml                    ← 原作的其他架构工作流
 │
-├── files/                              ← 嵌入固件的自定义文件
+├── files/                              ← 嵌入固件的自定义文件（24.10 与 25.12 共用）
 │   └── etc/
 │       ├── rc.local                    ← ⭐ 自定义：开机调整个别插件 WebUI 菜单位置
 │       └── uci-defaults/
 │           ├── 99-custom.sh            ← 固件首次启动配置脚本（与原作同步）
-│           └── 60-appfilter-feature-cfg ← appfilter 功能配置
+│           └── 60-appfilter-feature-cfg ← appfilter 特征库配置软链接（如已安装 appfilter）
 │
 ├── shell/
-│   ├── custom-packages.sh              ← 原作者的第三方插件列表（勾选第三方插件，与上游同步）
-│   ├── switch_repository.sh            ← 软件源切换
-│   └── prepare-packages.sh             ← IPK 解压准备
+│   ├── custom-packages.sh              ← IPK 插件清单（24.10 使用；本地有 11 行启用项）
+│   ├── apk-custom-packages.sh          ← APK 插件清单（25.12 使用；本地有 2 行启用项）
+│   ├── prepare-packages.sh             ← 解压 .run 并收集 IPK 到 packages/
+│   ├── apk-prepare-packages.sh         ← 解压 .run 并收集 APK 到 packages/
+│   └── switch_repository.sh            ← 查看/切换软件源配置脚本（当前仅 cat repositories.conf）
 │
 ├── x86-64/
-│   ├── lhy-build24.sh                  ← ⭐ 自定义：构建脚本（Docker ImageBuilder 内执行）
-│   ├── build24.sh                      ← 原文构建脚本（与上游同步，保留参考）
-│   └── imm.config                      ← ImmortalWrt 内核配置
+│   ├── lhy-build24.sh                  ← ⭐ 自定义构建脚本（24.10，Docker ImageBuilder 内执行）
+│   ├── lhy-build25.sh                  ← ⭐ 自定义构建脚本（25.12，Docker ImageBuilder 内执行）
+│   ├── build24.sh / build25.sh         ← 原作构建脚本（与上游同步）
+│   ├── imm.config                      ← 24.10 ImageBuilder 配置（IPK / opkg，内核 5.15）
+│   └── imm25.config                    ← 25.12 ImageBuilder 配置（APK / apk，内核 6.12，CONFIG_USE_APK=y）
 │
-└── info.md                             ← 固件发布信息模板
+└── info.md                             ← 24.10 工作流的发布说明模板（25.12 工作流不读取它）
 ```
 
 ---
 
 ## ⭐ 核心自定义文件详细说明
 
-### 1️⃣ `lhy-build-x86-64-24.10.x.yml` — 工作流入口
+### 1️⃣ 自定义工作流入口
 
-GitHub Actions 工作流，触发方式：`workflow_dispatch`（手动触发）。
-
-**用户可在 UI 上配置的参数：**
-
-| 参数 | 类型 | 默认值 | 说明 |
-|------|------|--------|------|
-| `luci_version` | choice | 24.10.6 | LUCI 版本号 |
-| `release_version` | string | 空 | 发布版本标签 |
-| `custom_router_ip` | string | 192.168.100.1 | 多网口路由器管理 IP |
-| `profile` | string | 1024 | 固件大小(MB) |
-| `enable_store` | boolean | true | 是否集成 iStore 商店 |
-| `enable_docker` | boolean | true | 是否集成 Docker |
-| `enable_pppoe` | yes/no | no | 是否配置 PPPoE 拨号 |
-| `pppoe_account/password` | string | — | 宽带账号密码 |
-
-**构建流程：**
-1. Checkout 代码
-2. 写入自定义 IP 配置到 `custom/` 目录
-3. 校验 PPPoE 参数
-4. Docker 运行 `immortalwrt/imagebuilder:x86-64-openwrt-${luci_version}` 镜像
-5. 挂载 `files/`、`custom/`、`x86-64/lhy-build24.sh`、`shell/`、`packages/` 等目录到容器内
-6. 容器内执行 `lhy-build24.sh`（挂载为 `/home/build/immortalwrt/build.sh`）
-
----
-
-### 2️⃣ `lhy-build24.sh` — 构建核心脚本
-
-在 Docker ImageBuilder 容器内执行，负责组装固件。
-
-**执行顺序：**
-1. 打印镜像信息（版本、IP、大小等）
-2. `source shell/custom-packages.sh`（第三方插件列表）
-3. `source shell/switch_repository.sh`（切换软件源仓库）
-4. 创建 PPPoE 配置文件
-5. 下载第三方插件（原作者 store 仓库）：
-   - **原作 store 仓库：** `wukongdaily/store` 中的 run/ipk 文件
-6. 组装 `PACKAGES` 变量（详见下方）
-7. 检测各插件并下载对应的内核二进制：
-   - openclash → 下载 clash_meta 内核、GeoIP/GeoSite
-   - ssr-plus → 下载 mihomo core
-   - adguardhome → 下载 AdGuardHome 内核
-8. `make image` 调用 ImageBuilder 构建固件
-
-**默认集成的核心包（PACKAGES 变量）：**
-```
-curl, diskman, firewall, theme-argon, argon-config,
-package-manager, ttyd, xray-core, hysteria, passwall-zh-cn,
-openclash, homeproxy-zh-cn, openssh-sftp-server, filemanager
-vlmcsd, zerotier, smartdns, ddns-go, frps, frpc, wol,
-wechatpush, upnp, cloudflared
-```
-
-**环境变量传递链：**
-```
-工作流 UI(用户输入) → YML 中的 -e 参数 → lhy-build24.sh 读取 → 构建固件
-```
-
----
-
-### 3️⃣ `shell/custom-packages.sh` — 第三方插件清单
-
-原作者提供、与上游同步，`lhy-build24.sh` 会无条件 `source` 它。通过取消注释行来启用/禁用 `CUSTOM_PACKAGES` 中的插件。
-
-**当前默认全部注释（即不额外集成第三方插件）**，需要哪个插件直接取消对应行注释即可。
-
-**注释中可选的插件（取消注释即可启用）：**
-run, quickstart, quickfile, uninstall, aurora, adguardhome, openvpn, dae/daed, ssr-plus, passwall/passwall2, nikki, nekobox, momo, clashoo, openclash, homeproxy, wireguard, tailscale, partexp, kucat, advancedplus, turboacc, lucky, gecoosac, unishare, ipsec-vpnd, bandix, rtp2httpd, dufs 等。
-
-**⚠️ 冲突警告：**
-- `clashoo` 与 `nikki` 不能同时集成
-- `luci-app-run` 与 `quickfile` 不能同时集成（nginx 配置冲突）
-- 启用 `advancedplus` 需排除 `argon-config`
-
----
-
-### 4️⃣ `files/etc/rc.local` — WebUI 菜单位置调整
-
-固件首次启动后执行的用户自定义脚本。主要功能：
-
-| 目标插件 | 原菜单位置 | 调整至 |
-|----------|-----------|--------|
-| appfilter | services → | **control** |
-| nft-qos | services → | **network** |
-| wol | services → | **control** |
-| nlbwmon | services → | **network** |
-| banip | services → | **network** |
-
-这些调整通过 `sed` 修改 Lua 控制器或 JSON 菜单文件实现，使管理类插件从杂乱的"服务"菜单移到更合理的分类下。
-
----
-
-### 5️⃣ `files/etc/uci-defaults/99-custom.sh` — 首次开机配置
-
-与上游同步的脚本，在固件首次启动时自动运行，完成：
-
-1. **防火墙设置** — WAN 口入站默认为 ACCEPT（便于新手访问）
-2. **主机名映射** — `time.android.com` 安卓 TV 时间同步修复
-3. **PPPoE 配置** — 从动态生成的文件读取拨号信息
-4. **网口探测与配置：**
-   - 单网口 → DHCP 模式
-   - 多网口 → 首个为 WAN（DHCP/PPPoE），其余为 LAN（静态 IP）
-5. **SSH/TTYD 开放** — 所有网口均可访问
-6. **quickfile** — nginx 配置修复（如已安装）
-7. **Docker 防火墙** — 配置 docker zone 规则
-
----
-
-## 🔄 与原作的同步策略
-
-本仓库定期通过 `git merge upstream/master` 同步上游更新。
-
-**同步时需要关注的冲突/变更点：**
-
-| 文件 | 同步策略 |
-|------|----------|
-| `shell/custom-packages.sh` | git merge 自动处理（直接使用上游版本） |
-| `x86-64/lhy-build24.sh` | 检查 `x86-64/build24.sh` 的结构性更新，选择性合并 |
-| `*.yml` 工作流 | 自定义工作流独立维护，不与上游同步 |
-| `files/etc/uci-defaults/99-custom.sh` | git merge 自动处理（直接使用上游版本） |
-
----
-
-## 🔧 AI Agent 操作指南
-
-### 修改固件默认集成插件
-
-**位置：** `x86-64/lhy-build24.sh` 第 77-107 行
-
-```bash
-PACKAGES="$PACKAGES curl"
-PACKAGES="$PACKAGES luci-i18n-diskman-zh-cn"
-# ... 直接增删行即可
-```
-
-### 新增/移除第三方插件
-
-**位置：** `shell/custom-packages.sh`
-
-取消注释或添加新行：
-```bash
-CUSTOM_PACKAGES="$CUSTOM_PACKAGES <包名>"
-```
-
-### 调整 WebUI 菜单位置
-
-**位置：** `files/etc/rc.local`
-
-参照已有模式添加新的 `sed` 替换段。
-
-### 修改首次开机行为
-
-**位置：** `files/etc/uci-defaults/99-custom.sh`
-
-注意此文件与上游同步，若做了个性化修改应在 git 中保留。
-
-### 添加新 Release 下载地址
-
-**位置：** `.github/workflows/lhy-build-x86-64-24.10.x.yml` 第 147 行
+两个工作流均为 `workflow_dispatch` 手动触发，`permissions.contents: write`，产出通过 `softprops/action-gh-release@v3` 上传到 GitHub Release，固件文件匹配路径均为：
 
 ```yaml
 files: |
   ${{ github.workspace }}/bin/targets/x86/64/*squashfs-combined-efi.img.gz
 ```
 
-### 同步上游更新
+| 参数 | 类型 | 24.10 默认值 | 25.12 默认值 | 说明 |
+|------|------|-------------|-------------|------|
+| `luci_version` | choice | `24.10.6`（可选 .0~.6） | `25.12.2`（可选 25.12.0/.1/.2） | 对应镜像标签 `immortalwrt/imagebuilder:x86-64-openwrt-${luci_version}` |
+| `release_version` | string | 空 | 空 | 自定义 Release 标签；留空时 24.10 用 `Autobuild-x86-64`，25.12 用 `Autobuild-x86-64-25.12` |
+| `custom_router_ip` | string | `192.168.100.1` | `192.168.100.1` | 仅对多网口路由器生效；单网口仍为 DHCP |
+| `profile` | choice | `'1G'` | `'1G'` | 可选 `1G/2G/3G/4G`，映射为 `ROOTFS_PARTSIZE=1024/2048/3072/4096`（MB） |
+| `enable_store` | boolean | `true` | `true` | 是否集成 iStore 商店及 quickstart |
+| `enable_docker` | boolean | `true` | `true` | 是否集成 Docker（`luci-i18n-dockerman-zh-cn`） |
+| `enable_pppoe` | choice | `'no'` | `'no'` | `'yes'` / `'no'` |
+| `pppoe_account` / `pppoe_password` | string | 空 | 空 | `enable_pppoe=yes` 时强制非空校验 |
 
+**共同构建流程：**
+1. `actions/checkout@v6` 检出代码，`chmod +x` 对应的 `lhy-build24.sh` / `lhy-build25.sh`。
+2. 把 `custom_router_ip` 写入 `custom/custom_router_ip.txt`。
+3. 校验 PPPoE 必填项；创建并清理 `packages/` 目录（避免残留旧包）。
+4. 按 `profile` 换算 MB 并拼接 `IMAGENAME`（如 `store`、`docker`、`store-docker`，两者都不选则为空）。
+5. `docker run` 挂载以下内容到容器内 `/home/build/immortalwrt/`：
+   - `bin/`、`files/`、`packages/`、`shell/`
+   - `custom/` → `files/etc/config`（因此 `custom_router_ip.txt` 与脚本写入的 `pppoe-settings` 最终位于固件 `/etc/config/` 下）
+   - 对应的 `.config`（24.10 用 `imm.config`，25.12 用 `imm25.config`）
+   - 对应的自定义脚本 → `build.sh`
+6. 通过 `-e` 向容器传入 `LUCI_VERSION`、`CUSTOM_ROUTER_IP`、`PROFILE`、`ENABLE_STORE`、`ENABLE_DOCKER`、`IMAGENAME`、`ENABLE_PPPOE`、`PPPOE_ACCOUNT`、`PPPOE_PASSWORD`。
+7. 生成 `router-info.md` 并上传 Release：
+   - 24.10：复制 `info.md` 后用 `sed` 替换 IP、空间档位和 store/docker 说明行。
+   - 25.12：直接用 heredoc 生成 Markdown（含固件版本、空间档位、store/docker 状态），不依赖 `info.md`。
+
+**隔离设计：** 两者 concurrency 组不同（`lhy-build-x86-64-...` vs `lhy-build-x86-64-25.12-...`），默认 Release 标签也不同，互不取消或混入同一 Release。
+
+---
+
+### 2️⃣ `lhy-build24.sh` 与 `lhy-build25.sh` — 构建核心脚本
+
+两个脚本都在 ImageBuilder 容器内执行，固定基础 `PACKAGES` 相同（均为未注释行）：
+
+```
+curl, luci-i18n-diskman-zh-cn, luci-i18n-firewall-zh-cn,
+luci-theme-argon, luci-app-argon-config, luci-i18n-argon-config-zh-cn,
+luci-i18n-package-manager-zh-cn, luci-i18n-ttyd-zh-cn, openssh-sftp-server,
+luci-i18n-vlmcsd-zh-cn, luci-i18n-zerotier-zh-cn, luci-i18n-smartdns-zh-cn,
+luci-i18n-ddns-go-zh-cn, luci-i18n-frps-zh-cn, luci-i18n-frpc-zh-cn,
+luci-i18n-wol-zh-cn, luci-i18n-filemanager-zh-cn, luci-i18n-wechatpush-zh-cn,
+luci-i18n-upnp-zh-cn, luci-i18n-cloudflared-zh-cn
+```
+
+25.12 额外显式写了 `luci` 和 `luci-i18n-base-zh-cn`（这两项在两份 `.config` 中本来就是 `=y`）。注意：**固定列表里不包含 openclash、homeproxy、passwall**（openclash/homeproxy 已由提交 `8cd6829` 从固定列表移除；passwall/nikki 等只能通过插件清单文件启用）。
+
+**两版脚本关键差异：**
+
+| 对比项 | `lhy-build24.sh`（24.10） | `lhy-build25.sh`（25.12） |
+|--------|--------------------------|--------------------------|
+| 包管理器 / 格式 | opkg / `.ipk` | apk / `.apk`（配置开启 `CONFIG_USE_APK=y`） |
+| 插件清单来源 | `source shell/custom-packages.sh` | `source shell/apk-custom-packages.sh`（先初始化 `CUSTOM_PACKAGES=""`） |
+| 第三方源仓库 | `https://github.com/wukongdaily/store.git`（`run/x86/*`） | `https://github.com/wukongdaily/apk.git`（`run/x86/*`） |
+| 解包脚本 | `sh shell/prepare-packages.sh` | `sh shell/apk-prepare-packages.sh` |
+| 触发第三方仓库 clone 条件 | `CUSTOM_PACKAGES` 非空 | `CUSTOM_PACKAGES` 非空 **或** `ENABLE_STORE=true`（iStore 的 APK 来自该第三方源） |
+| iStore 追加包 | `luci-app-store` + `luci-i18n-quickstart-zh-cn`（`CUSTOM_PACKAGES` 合并后追加） | 同左 |
+| Docker 追加包 | `luci-i18n-dockerman-zh-cn`（`ENABLE_DOCKER=true` 时） | 同左 |
+| OpenClash 额外下载 | clash_meta + GeoIP/GeoSite + 最新 `.ipk` | clash_meta + GeoIP/GeoSite + 最新 `.apk`（匹配扩展名 `.apk"`） |
+| SSR-Plus 额外下载 | 动态获取 mihomo 最新 tag（失败回退 `v1.19.24`），解压到 `files/usr/bin/mihomo` | 同左 |
+| AdGuardHome 额外下载 | 下载最新 `AdGuardHome_linux_amd64.tar.gz` 解压到 `files/usr/bin/AdGuardHome` | 同左（官方 init 的 `PROG` 路径也是 `/usr/bin/AdGuardHome`） |
+| 其他健壮性 | 无 `pipefail`；无条件 `source shell/switch_repository.sh` | `set -o pipefail`；`repositories.conf` 存在时才 source |
+
+最终构建命令两版一致：
+
+```bash
+make image PROFILE="generic" EXTRA_IMAGE_NAME="$IMAGENAME" PACKAGES="$PACKAGES" FILES="/home/build/immortalwrt/files" ROOTFS_PARTSIZE=$PROFILE
+```
+
+---
+
+### 3️⃣ 第三方插件清单与官方源核对结论
+
+#### `shell/custom-packages.sh`（IPK，24.10 使用）
+
+上游默认 **0 行启用**；本仓库本地当前有 **11 行启用（共 22 个包名 token）**：
+- `luci-app-adguardhome`
+- `geoview xray-core sing-box hysteria luci-i18n-passwall-zh-cn`
+- `luci-i18n-nikki-zh-cn`
+- `luci-app-watchdog luci-i18n-watchdog-zh-cn`
+- `luci-app-mosdns luci-i18n-mosdns-zh-cn`
+- `luci-app-appfilter luci-i18n-appfilter-zh-cn`
+- `luci-app-taskplan luci-i18n-taskplan-zh-cn`
+- `easytier luci-app-easytier`
+- `luci-app-bandix luci-i18n-bandix-zh-cn`
+- `luci-app-rtp2httpd luci-i18n-rtp2httpd-zh-cn`
+- `luci-i18n-advanced-reboot-zh-cn`
+
+#### `shell/apk-custom-packages.sh`（APK，25.12 使用）
+
+上游默认 **0 行启用**；本仓库当前已启用 **2 行（3 个包名）**：
+- `luci-app-adguardhome`
+- `luci-app-appfilter luci-i18n-appfilter-zh-cn`
+
+以上包名已于 **2026-12-25** 对照 ImmortalWrt 官方 25.12.0 / 25.12.1 / 25.12.2 的 x86_64 APK 源及 `wukongdaily/apk` 核实：
+
+- `luci-app-adguardhome` 在官方源存在，会自动依赖安装 `adguardhome` 主程序；官方 LuCI 仓库该应用没有 `zh-cn` 翻译（只有 `po/lo`），**切勿添加 `luci-i18n-adguardhome-zh-cn`**。该包不在 `wukongdaily/apk` 中。
+- `luci-app-appfilter` 在官方源存在，依赖 `appfilter` 和 `luci-compat`（两者官方 25.12 源均存在，APK 自动解析），由 `apk-custom-packages.sh` 同时列出主包与中文包。该包不在 `wukongdaily/apk` 中。
+- **Watchdog（`luci-app-watchdog` / `luci-i18n-watchdog-zh-cn`）和 EasyTier（`easytier` / `luci-app-easytier`）在官方 25.12 APK 源和 `wukongdaily/apk`（含 `.run` 内部文件）中均未找到**，因此没有加入，避免 `make image` 因缺包失败。
+- `apk-custom-packages.sh` 中其余既有注释行（PassWall、Nikki、MosDNS、taskplan、bandix、rtp2httpd、advanced-reboot 等）保持注释状态，需要时手动取消注释；注意第三方源拉下来的部分核心包版本可能与官方源不同。
+
+**25.12 特别注意事项：**
+- 包管理器变化：`imm.config` 默认 `opkg` + `luci-app-opkg`；`imm25.config` 默认 `apk-openssl` + `luci-app-package-manager` + `owut`，无 `opkg`。
+- Lua 环境变化：`imm25.config` 中 `luci-compat`、`luci-lua-runtime` 默认为 `n`（`lua`、`liblua` 等也不默认开启）。安装 Lua 插件时必须靠包依赖或显式加入 `luci-compat`（appfilter 已自动依赖 `luci-compat`；OpenClash 示例行也已包含 `luci-compat`）。
+- `.ipk` 与 `.apk` 不可混用；第三方 `kmod-*` 还受内核版本（5.15 vs 6.12）约束。
+
+**⚠️ 通用冲突警告：**
+- `clashoo` 与 `nikki` 不能同时集成。
+- `luci-app-run` 与 `quickfile` 不能同时集成（nginx 配置冲突）。
+- 启用 `advancedplus` 需排除 `argon-config`（且 25.12 APK 清单中无现成示例行，需先确认包存在）。
+
+---
+
+### 4️⃣ `files/etc/rc.local` 与 `60-appfilter-feature-cfg`
+
+`rc.local` 在首次启动后执行，脚本均先检查目标文件是否存在再修改：
+
+| 目标插件 | 原菜单位置 | 调整至 | 检查路径类型 |
+|----------|-----------|--------|-------------|
+| appfilter | services → | **control** | Lua controller (`appfilter.lua`) |
+| nft-qos | services → | **network** | Lua controller (`nft-qos.lua`) |
+| wol | services → | **control** | `menu.d` JSON |
+| nlbwmon | services → | **network** | `menu.d` JSON |
+| banip | services → | **network** | `menu.d` JSON |
+
+插件未安装时这些替换自动跳过。`60-appfilter-feature-cfg` 只在 `/etc/appfilter` 目录存在且缺少 `feature.cfg` 时，将 `feature_cn.cfg`（优先）或 `feature_en.cfg` 链接为 `feature.cfg`。
+
+### 5️⃣ `files/etc/uci-defaults/99-custom.sh` — 首次开机配置
+
+与上游同步，首次启动自动执行：
+1. WAN 入站防火墙默认 `ACCEPT`（方便调试，正式使用建议自行关闭）。
+2. `time.android.com` 域名指向 `203.107.6.88`。
+3. 读取 `/etc/config/pppoe-settings`（由构建脚本生成）。
+4. 网口探测与配置：
+   - 单物理网口（`eth*`/`en*`）→ LAN 改 DHCP。
+   - 多网口 → 首网口（特殊开发板如 `radxa,e20c`、`friendlyarm,nanopi-r5c` 除外）为 WAN DHCP，其余加入 `br-lan`；LAN 静态 IP 取自 `/etc/config/custom_router_ip.txt`（默认 `192.168.100.1`）；启用 PPPoE 时 WAN 改 PPPoE。
+5. ttyd 和 dropbear 放开网口限制；写入 `DISTRIB_DESCRIPTION='Packaged by wukongdaily'`。
+6. 如安装 `advancedplus` 则清理 zsh 调用；如安装 `quickfile` 则修复 nginx 配置；如安装 `dockerd` 则配置 docker 防火墙 zone/forwarding（`172.16.0.0/12`）。
+
+---
+
+## 🔄 与上游的同步策略
+
+本仓库通过 `git fetch upstream && git merge upstream/master` 同步原作。
+
+| 文件 | 同步策略 |
+|------|----------|
+| `shell/custom-packages.sh` | **保留本地已启用的 11 行**，吸收上游新增/修改的注释选项（不要直接用上游全注释版覆盖） |
+| `shell/apk-custom-packages.sh` | **保留本地已启用的 AdGuardHome 和 appfilter 行**，吸收上游新增/修改的注释选项 |
+| `x86-64/lhy-build24.sh` / `lhy-build25.sh` | 自定义独立维护；对照上游 `build24.sh` / `build25.sh` 选择性合并结构性更新（如 APK 依赖调整） |
+| `x86-64/imm.config` / `imm25.config`、`x86-64/build24.sh` / `build25.sh` | 上游基础文件，正常保留并随上游更新；合并冲突解决时**不要误删**（历史上合并提交 `59d6615` 曾误删 `build25.sh` 和 `imm25.config`，现已恢复） |
+| `lhy-build-x86-64-*.yml` | 自定义工作流，独立维护 |
+| `files/etc/uci-defaults/99-custom.sh` | 一般跟随上游；若有本地修改需在合并时保留 |
+
+---
+
+## 🔧 AI Agent 操作指南
+
+### 修改固件默认集成的基础插件
+编辑 `x86-64/lhy-build24.sh` 和/或 `x86-64/lhy-build25.sh` 中“`imm 仓库内的插件`”注释下方的 `PACKAGES="$PACKAGES ..."` 行（直接用包名，不要加行号硬编码依赖）。
+
+### 新增/移除第三方插件
+- 24.10：编辑 `shell/custom-packages.sh`，包格式为 IPK，包源来自官方 IPK 源或 `wukongdaily/store`。
+- 25.12：编辑 `shell/apk-custom-packages.sh`，包名必须是**官方 25.12 APK 源或 `wukongdaily/apk` 中真实存在的 `.apk` 包名**（注意 i18n 包是否存在，不能照抄 IPK 名字）。
+  ```bash
+  CUSTOM_PACKAGES="$CUSTOM_PACKAGES <包名1> <包名2>"
+  ```
+- 核对官方源包名：查看 `https://downloads.immortalwrt.org/releases/<版本>/packages/x86_64/{base,luci,packages,routing,telephony}/` 目录中的 `.apk` 文件；核对第三方源可查看 `wukongdaily/apk` 的 `run/x86/` 目录（必要时解压 `.run` 检查内部 `.apk`）。
+
+### 本地校验建议
+提交前至少执行：
+```bash
+bash -n x86-64/lhy-build24.sh x86-64/lhy-build25.sh
+CUSTOM_PACKAGES="" bash -c 'source shell/apk-custom-packages.sh; echo "$CUSTOM_PACKAGES"'
+```
+注意工作流中的 `make image` 必须在 GitHub Actions 的 Docker ImageBuilder 环境（或本地 Docker）中运行验证。
+
+### 调整菜单 / 首次开机行为
+- 菜单位置：`files/etc/rc.local`
+- 首次开机：`files/etc/uci-defaults/99-custom.sh`
+
+### 同步上游更新示例
 ```bash
 git fetch upstream
 git merge upstream/master
-# 检查冲突（custom-packages.sh 默认直接采用上游版本）
-git add -u && git commit -m "Merge upstream: <summary>"
+# 解决冲突时保留两个 *custom-packages.sh 的本地启用行，并确认 imm25.config / build25.sh 未被误删
 ```
 
-### 数据流总结
+### 数据流总结（以 25.12 为例，24.10 对应 IPK 分支同理）
 
 ```
-用户 GitHub UI 输入参数
-  ↓
-lhy-build-x86-64-24.10.x.yml
+GitHub Actions 手动输入参数
   ↓ (docker run -e ...)
-lhy-build24.sh (容器内)
-  ├── source custom-packages.sh       → 第三方插件列表
-  ├── source switch_repository.sh     → 软件源
-  ├── 下载 wukongdaily/store          → 第三方 run/ipk
-  ├── 检测/下载插件内核 (openclash/ssr-plus/adguardhome)
-  └── make image → 生成 .img.gz
-  ↓
-GitHub Release → 用户下载
+lhy-build25.sh（挂载为容器内 build.sh）
+  ├── source shell/apk-custom-packages.sh  → CUSTOM_PACKAGES（AdGuardHome + appfilter）
+  ├── clone wukongdaily/apk → apk-prepare-packages.sh → packages/（第三方 APK）
+  ├── 固定 PACKAGES + CUSTOM_PACKAGES + 可选 iStore/Docker
+  ├── 按命中项下载 openclash(.apk)/ssr-plus/adguardhome 内核
+  └── make image PROFILE="generic" ROOTFS_PARTSIZE=$PROFILE ...
+        ↓
+  bin/targets/x86/64/*squashfs-combined-efi.img.gz
+        ↓ (softprops/action-gh-release@v3)
+  GitHub Release（默认标签 Autobuild-x86-64-25.12，可用 release_version 覆盖）
 ```
 
 ---
 
 ## 🧪 测试验证要点
 
-1. **工作流可运行** — 在 GitHub Actions 手动触发应能成功构建
-2. **固件可启动** — 生成的 .img.gz 能在虚拟机/x86 设备上启动
-3. **Web 界面可达** — 多网口 `192.168.100.1`，单网口 DHCP 模式
-4. **PPPoE 拨号** — 如配置则应正常拨号
-5. **插件功能** — 被启用的插件在 WebUI 中可见且可用
-6. **菜单位置** — rc.local 调整的插件出现在正确菜单分类下
+1. **工作流可运行** — GitHub Actions 手动触发能成功构建并上传 `.img.gz` 到预期 Release。
+2. **固件可启动** — 生成的 `squashfs-combined-efi.img.gz` 能在 x86 物理机或虚拟机启动。
+3. **Web 界面可达** — 多网口为自定义 `custom_router_ip`（默认 `192.168.100.1`），单网口为 DHCP 自动获取 IP。
+4. **PPPoE 拨号** — 如启用则应正常拨号。
+5. **插件功能** — 内置插件和清单启用插件（25.12 默认含 AdGuardHome、appfilter、iStore、Docker）在 WebUI 可见可用。
+6. **菜单位置** — 已安装插件的菜单位置符合 `rc.local` 调整规则。

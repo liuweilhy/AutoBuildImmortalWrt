@@ -27,6 +27,19 @@
 > 7、对于[插件追新的用户 建议前往run项目 下载run后 ](https://github.com/wukongdaily/RunFilesBuilder/discussions/41)用命令sh xx.run 覆盖安装 <br>
 > 8、支持24.10.x 、25.12.x 等版本 （包括x86-64-ISO、x86-64、rockchip、全志sunxi、无线路由器）
 
+## 本 Fork 自定义 x86-64 工作流（推荐使用）
+
+本 Fork 在原作基础上提供两条独立的手动触发工作流，默认集成中文常用插件、菜单位置调整及首次开机配置，第三方包仅来自原作者源（不依赖自建插件仓库）：
+
+| 工作流文件 | GitHub Actions 显示名称 | 版本 / 包格式 | 第三方插件来源 | 默认 Release 标签 |
+|---|---|---|---|---|
+| `lhy-build-x86-64-24.10.x.yml` | `lhy-build-x86-64-immortalwrt-24.10.x` | 24.10.x（默认 24.10.6）/ IPK | `wukongdaily/store` + `shell/custom-packages.sh` | `Autobuild-x86-64` |
+| `lhy-build-x86-64-25.12.x.yml` | `lhy-build-x86-64-immortalwrt-25.12.x` | 25.12.x（默认 25.12.2）/ APK | `wukongdaily/apk` + `shell/apk-custom-packages.sh` | `Autobuild-x86-64-25.12` |
+
+- 两条工作流都支持自定义版本、发布标签、管理 IP（默认 `192.168.100.1`）、固件空间（1G–4G）、iStore / Docker 开关（默认开启）及 PPPoE 参数。
+- 25.12 版通过 `wukongdaily/apk` 和官方 25.12 APK 源安装插件，默认额外启用 AdGuardHome 与 appfilter；Watchdog、EasyTier 因两个源均无包未默认集成。
+- 详细结构、包列表和同步注意事项见 [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md)。
+
 ## [基本用法步骤](https://github.com/wukongdaily/AutoBuildImmortalWrt/wiki) 👈🏻
 1、fork本项目<br>
 2、在fork后的项目中 点击【action】 找到需要的工作流后 run-workflow<br>

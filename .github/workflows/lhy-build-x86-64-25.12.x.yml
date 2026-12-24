@@ -1,0 +1,186 @@
+name: lhy-build-x86-64-immortalwrt-25.12.x
+
+on:
+  workflow_dispatch:
+    inputs:
+      luci_version:
+        description: "选择luci版本"
+        required: false
+        default: "25.12.2"
+        type: choice
+        options:
+          - 25.12.0
+          - 25.12.1
+          - 25.12.2
+      release_version:
+        description: "发布版本号，例如 25.12-1.0 或 v25.12-1.0；留空则使用默认发布版本"
+        required: false
+        default: ""
+        type: string
+      custom_router_ip:
+        description: "请设置路由器的管理地址(仅对多网口路由器有效) 格式:192.168.x.1 或 10.x.x.1"
+        required: true
+        default: "192.168.100.1"
+        type: string
+      profile:
+        description: '选择软件包空间大小'
+        required: true
+        type: choice
+        default: '1G'
+        options:
+          - '1G'
+          - '2G'
+          - '3G'
+          - '4G'
+      enable_store:
+        description: "是否集成 store 商店"
+        required: true
+        type: boolean
+        default: true
+      enable_docker:
+        description: "是否编译 Docker 插件"
+        required: true
+        type: boolean
+        default: true
+      enable_pppoe:
+        description: "是否配置PPPoE拨号信息?"
+        required: true
+        default: 'no'
+        type: choice
+        options:
+          - 'yes'
+          - 'no'
+      pppoe_account:
+        description: "宽带账号 (若启用PPPoE)"
+        required: false
+        type: string
+      pppoe_password:
+        description: "宽带密码 (若启用PPPoE)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lhy-build-x86-64-25.12-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v6
+
+      - name: Set executable permissions
+        run: chmod +x ${{ github.workspace }}/x86-64/lhy-build25.sh
+
+      - name: Save Custom Router IP into OpenWrt files
+        run: |
+          mkdir -p "${{ github.workspace }}/custom"
+          echo "${{ inputs.custom_router_ip }}" > "${{ github.workspace }}/custom/custom_router_ip.txt"
+          echo "您设置的路由器管理地址是:${{ inputs.custom_router_ip }}"
+
+      - name: Validate PPPoE Inputs
+        run: |
+          if [[ "${{ inputs.enable_pppoe }}" == "yes" ]]; then
+            if [[ -z "${{ inputs.pppoe_account }}" || -z "${{ inputs.pppoe_password }}" ]]; then
+              echo "Error: PPPoE account and password must be provided when PPPoE is enabled!"
+              exit 1
+            fi
+          fi
+
+      - name: Clean packages directory
+        run: |
+          mkdir -p "${{ github.workspace }}/packages"
+          rm -rf "${{ github.workspace }}/packages"/* 2>/dev/null || true
+          echo "✅ packages 目录已清理"
+
+      - name: Build ImmortalWrt-x86-64-efi 25.12.x
+        run: |
+          luci_version="${{ inputs.luci_version }}"
+          profile="${{ inputs.profile }}"
+          case "$profile" in
+            1G)
+              ROOTFS_SIZE=1024
+              ;;
+            2G)
+              ROOTFS_SIZE=2048
+              ;;
+            3G)
+              ROOTFS_SIZE=3072
+              ;;
+            4G)
+              ROOTFS_SIZE=4096
+              ;;
+          esac
+          enable_store="${{ inputs.enable_store }}"
+          enable_docker="${{ inputs.enable_docker }}"
+
+          imagename=""
+          if [[ "$enable_store" == "true" ]]; then imagename="${imagename}-store"; fi
+          if [[ "$enable_docker" == "true" ]]; then imagename="${imagename}-docker"; fi
+          imagename="${imagename#-}"
+
+          echo "Building for rootfs_size: $profile"
+          docker run --rm -i \
+            --user root \
+            -v "${{ github.workspace }}/bin:/home/build/immortalwrt/bin" \
+            -v "${{ github.workspace }}/files:/home/build/immortalwrt/files" \
+            -v "${{ github.workspace }}/custom:/home/build/immortalwrt/files/etc/config" \
+            -v "${{ github.workspace }}/packages:/home/build/immortalwrt/packages" \
+            -v "${{ github.workspace }}/x86-64/imm25.config:/home/build/immortalwrt/.config" \
+            -v "${{ github.workspace }}/shell:/home/build/immortalwrt/shell" \
+            -v "${{ github.workspace }}/x86-64/lhy-build25.sh:/home/build/immortalwrt/build.sh" \
+            -e "LUCI_VERSION=${luci_version}" \
+            -e "CUSTOM_ROUTER_IP=${{ inputs.custom_router_ip }}" \
+            -e "PROFILE=${ROOTFS_SIZE}" \
+            -e "ENABLE_STORE=${enable_store}" \
+            -e "ENABLE_DOCKER=${enable_docker}" \
+            -e "IMAGENAME=${imagename}" \
+            -e "ENABLE_PPPOE=${{ inputs.enable_pppoe }}" \
+            -e "PPPOE_ACCOUNT=${{ inputs.pppoe_account }}" \
+            -e "PPPOE_PASSWORD=${{ inputs.pppoe_password }}" \
+          immortalwrt/imagebuilder:x86-64-openwrt-${luci_version} /bin/bash /home/build/immortalwrt/build.sh
+
+      - name: Create info
+        run: |
+          RD="${{ github.workspace }}/router-info.md"
+          cat > "$RD" <<EOF
+          ## 📡 路由器后台信息
+          <a href="https://wkdaily.cpolar.cn/archives/1">
+           <img src="https://img.shields.io/badge/若下载慢可套用国内加速站下载-FC7C0D?logo=github&logoColor=fff&labelColor=000&style=for-the-badge"/>
+          </a>
+
+          - 🏠 **后台地址**: ${{ inputs.custom_router_ip }}
+          - 👤 **用户名**: root
+          - 🔑 **密码**: 无
+          - 💾 **软件包空间**: ${{ inputs.profile }}
+          - 📦 **固件版本**: ImmortalWrt ${{ inputs.luci_version }} (x86-64 EFI)
+          EOF
+
+          if [ "${{ inputs.enable_store }}" == "true" ]; then
+            echo "- 🛒 **iStore 商店**: 已集成" >> "$RD"
+          else
+            echo "- 🛒 **iStore 商店**: 未集成" >> "$RD"
+          fi
+          if [ "${{ inputs.enable_docker }}" == "true" ]; then
+            echo "- 🐳 **Docker**: 已集成" >> "$RD"
+          else
+            echo "- 🐳 **Docker**: 未集成" >> "$RD"
+          fi
+          echo "✅ router-info.md 已根据当前构建选项生成"
+
+      - name: Upload ImmortWrt as release assets
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ inputs.release_version || 'Autobuild-x86-64-25.12' }}
+          name: ${{ inputs.release_version || 'Autobuild-x86-64-25.12' }}
+          body_path: ${{ github.workspace }}/router-info.md
+          files: |
+            ${{ github.workspace }}/bin/targets/x86/64/*squashfs-combined-efi.img.gz
+          token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
