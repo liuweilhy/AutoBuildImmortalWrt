@@ -8,7 +8,7 @@
 - 独立的手动触发工作流（`lhy-*`），保留 iStore、Docker、自定义管理 IP、PPPoE、发布标签等 UI 参数。
 - 默认集成常用中文 LuCI 插件与工具；第三方插件只使用原作者第三方源（IPK 用 `wukongdaily/store`，APK 用 `wukongdaily/apk`），不引入自建插件仓库。
 - 通过 `rc.local` 调整个别插件 WebUI 菜单位置，通过 `99-custom.sh` 完成首次开机网络/防火墙配置。
-- 25.12 默认启用第三方插件清单中的 AdGuardHome 和 appfilter（均来自官方 25.12 APK 源）。
+- 25.12 默认启用 PassWall、HomeProxy、Nikki、MosDNS、AdGuardHome、appfilter 等第三方插件（来自官方 25.12 APK 源与 `wukongdaily/apk`）；按定制需求不加入 OpenClash 和 EasyTier。
 
 ---
 
@@ -31,7 +31,7 @@
 │
 ├── shell/
 │   ├── custom-packages.sh              ← IPK 插件清单（24.10 使用；本地有 11 行启用项）
-│   ├── apk-custom-packages.sh          ← APK 插件清单（25.12 使用；本地有 2 行启用项）
+│   ├── apk-custom-packages.sh          ← APK 插件清单（25.12 使用；本地有 11 行启用项）
 │   ├── prepare-packages.sh             ← 解压 .run 并收集 IPK 到 packages/
 │   ├── apk-prepare-packages.sh         ← 解压 .run 并收集 APK 到 packages/
 │   └── switch_repository.sh            ← 查看/切换软件源配置脚本（当前仅 cat repositories.conf）
@@ -148,16 +148,30 @@ make image PROFILE="generic" EXTRA_IMAGE_NAME="$IMAGENAME" PACKAGES="$PACKAGES" 
 
 #### `shell/apk-custom-packages.sh`（APK，25.12 使用）
 
-上游默认 **0 行启用**；本仓库当前已启用 **2 行（3 个包名）**：
+上游默认 **0 行启用**；本仓库当前已启用 **11 行（26 个包名 token）**：
 - `luci-app-adguardhome`
+- `bandix luci-app-bandix luci-i18n-bandix-zh-cn`
+- `luci-app-rtp2httpd luci-i18n-rtp2httpd-zh-cn`
+- `luci-app-taskplan luci-i18n-taskplan-zh-cn`
+- `luci-app-mosdns luci-i18n-mosdns-zh-cn`
+- `nikki luci-app-nikki luci-i18n-nikki-zh-cn`
+- `luci-app-homeproxy luci-i18n-homeproxy-zh-cn`
+- `geoview xray-core sing-box hysteria luci-i18n-passwall-zh-cn`
+- `v2ray-geoip v2ray-geosite`
+- `luci-app-advanced-reboot luci-i18n-advanced-reboot-zh-cn`
 - `luci-app-appfilter luci-i18n-appfilter-zh-cn`
 
-以上包名已于 **2026-12-25** 对照 ImmortalWrt 官方 25.12.0 / 25.12.1 / 25.12.2 的 x86_64 APK 源及 `wukongdaily/apk` 核实：
+以上包名已于 **2026-12-25** 对照 ImmortalWrt 官方 25.12.0 / 25.12.1 / 25.12.2 的 x86_64 APK 源（含 `targets/x86/64/kmods/`）及 `wukongdaily/apk`（含 `.run` 内部文件）核实：
 
-- `luci-app-adguardhome` 在官方源存在，会自动依赖安装 `adguardhome` 主程序；官方 LuCI 仓库该应用没有 `zh-cn` 翻译（只有 `po/lo`），**切勿添加 `luci-i18n-adguardhome-zh-cn`**。该包不在 `wukongdaily/apk` 中。
-- `luci-app-appfilter` 在官方源存在，依赖 `appfilter` 和 `luci-compat`（两者官方 25.12 源均存在，APK 自动解析），由 `apk-custom-packages.sh` 同时列出主包与中文包。该包不在 `wukongdaily/apk` 中。
-- **Watchdog（`luci-app-watchdog` / `luci-i18n-watchdog-zh-cn`）和 EasyTier（`easytier` / `luci-app-easytier`）在官方 25.12 APK 源和 `wukongdaily/apk`（含 `.run` 内部文件）中均未找到**，因此没有加入，避免 `make image` 因缺包失败。
-- `apk-custom-packages.sh` 中其余既有注释行（PassWall、Nikki、MosDNS、taskplan、bandix、rtp2httpd、advanced-reboot 等）保持注释状态，需要时手动取消注释；注意第三方源拉下来的部分核心包版本可能与官方源不同。
+- **来自官方源**：`luci-app-adguardhome`（依赖自动拉 `adguardhome`；无 zh-cn 独立语言包，切勿添加）、appfilter 主包与中文包（依赖自动拉 `appfilter` 和 `luci-compat`）、HomeProxy 主包与中文包（依赖 `sing-box`）、PassWall 相关包及核心、rtp2httpd、`v2ray-geoip`/`v2ray-geosite`、advanced-reboot。
+- **来自 `wukongdaily/apk`（第三方源，官方源没有或不全）**：
+  - Nikki 全套 `nikki`（mihomo 内核二进制包）+ `luci-app-nikki` + 中文包位于 `run/x86/nikki/`（显式写出三个包名确保内核被装入）。
+  - MosDNS 的 `luci-app-mosdns` 与中文包在 `25-mosdns_*.run` 内（官方只有 `mosdns` 主程序）。
+  - taskplan 与 bandix 的 LuCI 包在第三方源；taskplan 需要的 `taskd`、`luci-lib-taskd` 由第三方 `luci-app-store-*.run` 解压附带（构建脚本每次都会解压所有 `.run` 到本地 `packages/`，故依赖齐全）。
+- **明确不加**：按用户要求，**OpenClash 及其专属依赖（`ruby`/`ruby-yaml`/`luci-compat` 等）不启用**（`luci-app-openclash` 示例行保持注释），**EasyTier 及其依赖不启用**。
+- **源中无包未加**：Watchdog（`luci-app-watchdog` / `luci-i18n-watchdog-zh-cn`）在官方源和 `wukongdaily/apk` 均未找到，保持未添加以免缺包失败。
+- `v2ray-geoip`/`v2ray-geosite` 单独显式添加，因为 `imm25.config` 未开启 `passwall_INCLUDE_V2ray_Geodata`。
+- `clashoo` 与 `nikki` 冲突，保持 `clashoo` 注释关闭。多套代理插件同时装入固件默认不会同时运行，运行时按需启用一套即可。
 
 **25.12 特别注意事项：**
 - 包管理器变化：`imm.config` 默认 `opkg` + `luci-app-opkg`；`imm25.config` 默认 `apk-openssl` + `luci-app-package-manager` + `owut`，无 `opkg`。
@@ -206,7 +220,7 @@ make image PROFILE="generic" EXTRA_IMAGE_NAME="$IMAGENAME" PACKAGES="$PACKAGES" 
 | 文件 | 同步策略 |
 |------|----------|
 | `shell/custom-packages.sh` | **保留本地已启用的 11 行**，吸收上游新增/修改的注释选项（不要直接用上游全注释版覆盖） |
-| `shell/apk-custom-packages.sh` | **保留本地已启用的 AdGuardHome 和 appfilter 行**，吸收上游新增/修改的注释选项 |
+| `shell/apk-custom-packages.sh` | **保留本地已启用的 11 行**（AdGuardHome、PassWall、HomeProxy、Nikki、MosDNS、appfilter、taskplan、bandix、rtp2httpd、advanced-reboot、v2ray 规则库），吸收上游新增/修改的注释选项 |
 | `x86-64/lhy-build24.sh` / `lhy-build25.sh` | 自定义独立维护；对照上游 `build24.sh` / `build25.sh` 选择性合并结构性更新（如 APK 依赖调整） |
 | `x86-64/imm.config` / `imm25.config`、`x86-64/build24.sh` / `build25.sh` | 上游基础文件，正常保留并随上游更新；合并冲突解决时**不要误删**（历史上合并提交 `59d6615` 曾误删 `build25.sh` 和 `imm25.config`，现已恢复） |
 | `lhy-build-x86-64-*.yml` | 自定义工作流，独立维护 |
@@ -252,7 +266,7 @@ git merge upstream/master
 GitHub Actions 手动输入参数
   ↓ (docker run -e ...)
 lhy-build25.sh（挂载为容器内 build.sh）
-  ├── source shell/apk-custom-packages.sh  → CUSTOM_PACKAGES（AdGuardHome + appfilter）
+  ├── source shell/apk-custom-packages.sh  → CUSTOM_PACKAGES（11 行启用项，不含 OpenClash / EasyTier）
   ├── clone wukongdaily/apk → apk-prepare-packages.sh → packages/（第三方 APK）
   ├── 固定 PACKAGES + CUSTOM_PACKAGES + 可选 iStore/Docker
   ├── 按命中项下载 openclash(.apk)/ssr-plus/adguardhome 内核
@@ -271,5 +285,5 @@ lhy-build25.sh（挂载为容器内 build.sh）
 2. **固件可启动** — 生成的 `squashfs-combined-efi.img.gz` 能在 x86 物理机或虚拟机启动。
 3. **Web 界面可达** — 多网口为自定义 `custom_router_ip`（默认 `192.168.100.1`），单网口为 DHCP 自动获取 IP。
 4. **PPPoE 拨号** — 如启用则应正常拨号。
-5. **插件功能** — 内置插件和清单启用插件（25.12 默认含 AdGuardHome、appfilter、iStore、Docker）在 WebUI 可见可用。
+5. **插件功能** — 内置插件和清单启用插件（25.12 默认含 PassWall、HomeProxy、Nikki、MosDNS、AdGuardHome、appfilter、iStore、Docker 等）在 WebUI 可见可用。
 6. **菜单位置** — 已安装插件的菜单位置符合 `rc.local` 调整规则。

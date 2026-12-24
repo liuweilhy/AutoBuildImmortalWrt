@@ -37,7 +37,7 @@
 | `lhy-build-x86-64-25.12.x.yml` | `lhy-build-x86-64-immortalwrt-25.12.x` | 25.12.x（默认 25.12.2）/ APK | `wukongdaily/apk` + `shell/apk-custom-packages.sh` | `Autobuild-x86-64-25.12` |
 
 - 两条工作流都支持自定义版本、发布标签、管理 IP（默认 `192.168.100.1`）、固件空间（1G–4G）、iStore / Docker 开关（默认开启）及 PPPoE 参数。
-- 25.12 版通过 `wukongdaily/apk` 和官方 25.12 APK 源安装插件，默认额外启用 AdGuardHome 与 appfilter；Watchdog、EasyTier 因两个源均无包未默认集成。
+- 25.12 版通过官方 25.12 APK 源和 `wukongdaily/apk` 安装插件，默认额外启用 PassWall、HomeProxy、Nikki、MosDNS、AdGuardHome、appfilter 等；按定制需求不加入 OpenClash 和 EasyTier，Watchdog 因两个源均无包未加入。
 - 详细结构、包列表和同步注意事项见 [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md)。
 
 ## [基本用法步骤](https://github.com/wukongdaily/AutoBuildImmortalWrt/wiki) 👈🏻
