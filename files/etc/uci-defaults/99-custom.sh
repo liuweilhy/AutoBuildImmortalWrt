@@ -216,4 +216,27 @@ else
     echo "未检测到 Docker，跳过防火墙配置。"
 fi
 
+# 为 LuCI“系统 -> 重启”页面授予 /sbin/poweroff 执行权限（配合 files 下自定义的 reboot.js）
+ACL_FILE="/usr/share/rpcd/acl.d/luci-mod-system.json"
+if [ -f "$ACL_FILE" ] && ! grep -q '"/sbin/poweroff"' "$ACL_FILE"; then
+    awk '
+        { s = s $0 "\n" }
+        END {
+            i = index(s, "\"luci-mod-system-reboot\"")
+            if (i > 0) {
+                r = substr(s, i)
+                p = index(r, "\"/sbin/reboot\"")
+                if (p > 0) {
+                    r = substr(r, 1, p - 1) "\"/sbin/poweroff\": [\"list\", \"exec\"], " substr(r, p)
+                    printf "%s%s", substr(s, 1, i - 1), r
+                    exit 0
+                }
+            }
+            printf "%s", s
+        }
+    ' "$ACL_FILE" > "$ACL_FILE.tmp" && cat "$ACL_FILE.tmp" > "$ACL_FILE"
+    rm -f "$ACL_FILE.tmp"
+    echo "Granted /sbin/poweroff exec permission in luci-mod-system.json ACL." >>$LOGFILE
+fi
+
 exit 0

@@ -38,6 +38,8 @@
 
 - 两条工作流都支持自定义版本、发布标签、管理 IP（默认 `192.168.100.1`）、固件空间（1G–4G）、iStore / Docker 开关（默认开启）及 PPPoE 参数。
 - 25.12 版通过官方 25.12 APK 源和 `wukongdaily/apk` 安装插件，默认额外启用 PassWall、HomeProxy、Nikki、MosDNS、AdGuardHome、appfilter 等；按定制需求不加入 OpenClash 和 EasyTier，Watchdog 因两个源均无包未加入。
+- 网络唤醒使用固定列表集成的 `luci-i18n-wol-zh-cn`（自动拉入 `luci-app-wol` 与 `etherwake`），直接使用 `etherwake` 发送二层唤醒帧，不预装 `wakeonlan`（避免额外引入 Perl 依赖）；`rc.local` 会将“网络唤醒”菜单从“服务”移到“控制”下。
+- 关机功能内置于“系统 → 重启”页面，不再集成 `luci-app-advanced-reboot`（IPK/APK 两份清单中均已注释）：`files/www/luci-static/resources/view/system/reboot.js` 在构建时覆盖原版重启页并提供带确认弹窗的“关机”按钮，`99-custom.sh` 首次启动时为该页面补充 `/sbin/poweroff` 的 rpcd ACL 执行权限。用本仓库固件重刷或保留配置升级不会重复或丢失；但在已运行的系统上用 `apk`/`opkg` 手动升级 `luci-mod-system` 包会覆盖这两处文件，导致关机按钮消失。关机需设备支持 ACPI 断电（不支持关机的设备可能重启）。
 - 详细结构、包列表和同步注意事项见 [AI_AGENT_GUIDE.md](AI_AGENT_GUIDE.md)。
 
 ## [基本用法步骤](https://github.com/wukongdaily/AutoBuildImmortalWrt/wiki) 👈🏻
